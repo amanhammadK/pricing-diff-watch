@@ -1,236 +1,191 @@
-# Competitor Intelligence Agent
+# pricing-diff-watch
 
-<p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" alt="Version">
-  <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License">
-  <img src="https://img.shields.io/badge/node-20.x-brightgreen.svg" alt="Node.js">
-  <img src="https://img.shields.io/badge/typescript-strict-yellow.svg" alt="TypeScript">
-  <img src="https://img.shields.io/badge/MCP-Server-orange.svg" alt="MCP">
-  <img src="https://img.shields.io/badge/LLM-OpenAI-purple.svg" alt="LLM">
-</p>
+Structured SaaS/API pricing-table snapshotter, normalized per-unit cost comparator, and silent price-hike diff CLI.
 
-<p align="center">
-  <b>Automated Competitive Analysis and Market Intelligence</b><br>
-  <i>Feature matrices, pricing analysis, strength/weakness profiling, and market positioning — delivered as structured intelligence briefs.</i>
-</p>
-
----
-
-## What It Does
-
-Competitor Intelligence Agent is an MCP server that produces comprehensive competitive analysis briefs. Given competitor descriptions, it extracts features, analyzes pricing models, identifies strengths and weaknesses with sentiment scoring, determines market positioning, and builds a side-by-side competitive comparison matrix.
-
-When no LLM API key is configured, a deterministic NLP engine analyzes the text and produces results using weighted keyword scoring.
-
-### Core Capabilities
-
-| Capability | Description |
-|-----------|-------------|
-| Feature Analysis | Categorizes features as core/advanced/basic, maps which competitors have each feature, rates importance |
-| Pricing Analysis | Detects pricing models (per-seat, usage-based, tiered, freemium, enterprise), extracts price ranges |
-| Strength/Weakness Profiling | Identifies positive and negative signals with sentiment scoring per competitor |
-| Market Positioning | Determines target segment (enterprise, SMB, developer, consumer, agency), approach, and differentiators |
-| Competitive Matrix | Side-by-side feature comparison across all analyzed competitors |
-| Summary Generation | Produces a concise executive summary of the competitive landscape |
-| Dual Mode | Deterministic keyword analysis + LLM-powered deep analysis |
-
----
+`pricing-diff-watch` captures pricing catalogs from JSON, YAML, or raw HTML pricing tables, normalizes mixed billing units into canonical bases, diffs snapshots to expose direct price hikes, quota shrinkflation, renamed tiers, and removed features, and calculates exact workload cost deltas across providers. Runs on Python 3.10+ with zero third-party runtime dependencies.
 
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────┐
-│              MCP Client / Host                    │
-└─────────────────────┬────────────────────────────┘
-                      │ MCP Protocol
-┌─────────────────────▼────────────────────────────┐
-│        Competitor Intelligence Agent              │
-│                                                   │
-│  ┌───────────────────┐                            │
-│  │  research_        │                            │
-│  │  competitor       │                            │
-│  └─────────┬─────────┘                            │
-│            │                                      │
-│  ┌─────────▼──────────────────────────────┐       │
-│  │  Competitor Parser                     │       │
-│  │  (name, features, pricing, website)    │       │
-│  └─────────┬──────────────────────────────┘       │
-│            │                                      │
-│  ┌─────────▼──────────────────────────────┐       │
-│  │  Analysis Engines                      │       │
-│  │  + Feature Matrix                      │       │
-│  │  + Pricing Analyzer                    │       │
-│  │  + Strength/Weakness Profiler          │       │
-│  │  + Positioning Analyzer                │       │
-│  └─────────┬──────────────────────────────┘       │
-│            │                                      │
-│  ┌─────────▼──────────────────────────────┐       │
-│  │  Competitive Matrix + Summary          │       │
-│  └────────────────────────────────────────┘       │
-└──────────────────────────────────────────────────┘
+  HTML table / cards   JSON / YAML snapshot     Workload profile
+          |                     |                      |
+          v                     v                      v
+  +-----------------------------------+        +---------------+
+  |  parsers.py (HTMLParser / YAML)   |        | load_workload |
+  +-----------------------------------+        +---------------+
+                    |                                  |
+                    v                                  |
+  +-----------------------------------+                |
+  |  normalizer.py                    |                |
+  |  - annual -> monthly              |                |
+  |  - per-1K -> per-1M tokens/reqs   |                |
+  |  - TB/MB -> GB-month              |                |
+  |  - graduated usage-tier math      |                |
+  +-----------------------------------+                |
+             |                    |                    |
+             v                    v                    v
+  +--------------------+   +-----------------------------------+
+  |  differ.py         |   |  calculator.py                    |
+  |  - rename matching |   |  - cross-provider cost ranking    |
+  |  - hike detection  |   |  - quota compliance validation    |
+  |  - shrinkflation   |   |  - before/after bill impact delta |
+  |  - feature diffs   |   +-----------------------------------+
+  +--------------------+                    |
+             |                              |
+             +--------------+---------------+
+                            v
+                 +--------------------+
+                 |  reporter.py / CLI |
+                 |  text | md | json  |
+                 +--------------------+
 ```
 
----
-
-## Quick Start
-
-### Prerequisites
-
-- Node.js 18+
-- npm
-
-### Installation
+## Installation
 
 ```bash
-git clone https://github.com/your-org/competitor-intelligence-agent.git
-cd competitor-intelligence-agent
-npm install
-cp .env.example .env
+pip install git+https://github.com/amanhammadK/pricing-diff-watch.git
 ```
 
-### Run the Server
+For local development:
 
 ```bash
-npm run build
-npm start
+git clone https://github.com/amanhammadK/pricing-diff-watch.git
+cd pricing-diff-watch
+pip install -e ".[dev]"
 ```
 
-SSE endpoint: `http://localhost:8080/sse`
+## Snapshot Schema
 
----
+Snapshots can be authored in JSON or YAML (parsed with a built-in stdlib parser) or extracted directly from saved HTML pricing pages.
 
-## MCP Tool
+```yaml
+provider: PulseAPI
+captured_at: "2026-01-15T00:00:00Z"
+currency: USD
+items:
+  - id: pro
+    name: Pro
+    category: saas
+    price_monthly: 49.0
+    seat_monthly: 15.0
+    quotas:
+      included_seats: 5
+      seats: 25
+      api_calls: 100000
+    features:
+      - SSO
+      - Audit Logs
+      - Webhooks
+```
 
-### `research_competitor`
-
-Produce a competitive intelligence brief for a company.
-
-**Input:**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `company` | string | Yes | Competitor name |
-| `website` | string | No | Competitor website URL |
-| `focus` | string | No | Analysis focus: `pricing`, `product`, or `gtm` |
-
-**Output:**
+Shorthand keys (`price_monthly`, `price_annual`, `seat_monthly`, `seat_annual`, `input_per_1m`, `output_per_1m`, `cached_input_per_1m`, `input_per_1k`, `output_per_1k`, `price_per_hour`, `storage_per_gb`) expand into full `PriceComponent` entries automatically. Explicit `components` lists also support graduated `tiers`:
 
 ```json
 {
-  "status": "completed",
-  "method": "deterministic",
-  "result": {
-    "competitors_analyzed": 1,
-    "feature_matrix": [
-      {
-        "feature": "api integration",
-        "category": "core",
-        "competitors_with": ["Competitor A"],
-        "competitors_without": [],
-        "importance": "high"
-      }
-    ],
-    "pricing_analysis": [
-      {
-        "competitor": "Competitor A",
-        "model": "tiered",
-        "tiers": [],
-        "signals": ["Pricing found: $29/mo, $99/mo", "Enterprise tier available"],
-        "priceRange": { "min": 29, "max": 99, "currency": "USD" }
-      }
-    ],
-    "strengths_weaknesses": [
-      {
-        "competitor": "Competitor A",
-        "strengths": ["leading", "robust"],
-        "weaknesses": ["expensive"],
-        "overall_sentiment": "positive",
-        "sentimentScore": 0.5
-      }
-    ],
-    "positioning": [
-      {
-        "competitor": "Competitor A",
-        "segment": "enterprise",
-        "approach": "enterprise-focused",
-        "target_audience": "large organizations and IT departments",
-        "differentiator": "unique capability"
-      }
-    ],
-    "competitive_matrix": [
-      { "feature": "api integration", "Competitor A": true }
-    ],
-    "summary": "Analyzed 1 competitor: Competitor A. Core features: api integration. Pricing: tiered. Segment: enterprise."
-  },
-  "timestamp": "2026-08-15T10:30:00Z"
+  "name": "storage_gb",
+  "unit": "gb_month",
+  "billing_period": "usage",
+  "tiers": [
+    {"up_to": 100, "unit_price": 0.10},
+    {"up_to": null, "unit_price": 0.05}
+  ]
 }
 ```
 
----
+## CLI Usage
 
-## Analysis Details
-
-### Feature Categories
-
-| Category | Criteria |
-|----------|----------|
-| Core | Present in 60%+ of competitors |
-| Advanced | Present in 30-60% of competitors |
-| Basic | Present in <30% of competitors |
-
-### Feature Importance
-
-| Level | Examples |
-|-------|----------|
-| High | API, integration, security, authentication, scalability, analytics, automation |
-| Medium | Collaboration, customization, workflow, mobile, dashboard |
-| Low | Theme, color, font, layout, notification |
-
-### Pricing Models Detected
-
-- Per-seat / per-user
-- Usage-based / pay-as-you-go
-- Flat-rate / fixed
-- Freemium
-- Tiered
-- Enterprise / contact for quote
-
-### Market Segments
-
-- Enterprise, SMB, Developer, Consumer, Agency, Education
-
----
-
-## Configuration
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OPENAI_API_KEY` | -- | OpenAI API key (enables LLM mode) |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | LLM API base URL |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Model name |
-| `PORT` | `8080` | Server port |
-
----
-
-## Testing
+### 1. Extract and normalize an HTML pricing page
 
 ```bash
-npm test
+pricing-diff-watch extract llm_pricing.html \
+  --provider NovaAI \
+  --category llm \
+  --normalize \
+  --format json \
+  -o snapshots/nova_2026_06.json
 ```
 
----
+### 2. Diff two snapshots for price hikes and shrinkflation
+
+```bash
+pricing-diff-watch diff snapshots/pulse_jan.yaml snapshots/pulse_may.yaml \
+  --fail-on-hike \
+  --fail-on-shrinkflation
+```
+
+Sample output:
+
+```
+Pricing Diff Report: PulseAPI
+Window: 2026-01-15T00:00:00Z -> 2026-05-01T00:00:00Z
+Summary: 4 change(s) | 3 price hike(s) | 3 shrinkflation event(s) | 1 removed feature(s) | 1 renamed tier(s)
+
+Severity | Kind            | Plan/SKU | Change | Flags              | Details
+---------+-----------------+----------+--------+--------------------+---------------------------------------------------------------------------------
+CRITICAL | quota_shrinkage | Growth   | -50.0% | HIKE,SHRINKFLATION | Growth: shrinkflation on 'api_calls' (100000 -> 50000, -50.0%) (effective unit cost +100.0%).
+HIGH     | price_increase  | Growth   | +20.4% | HIKE               | Growth (base): normalized rate rose from 49 to 59 USD/month (+20.4%).
+MEDIUM   | feature_removed | Growth   | -      | SHRINKFLATION      | Growth: feature removed - 'Audit Logs'.
+MEDIUM   | tier_renamed    | Growth   | -      | -                  | Tier renamed: 'Pro' -> 'Growth' (structural similarity 78%).
+```
+
+When `--fail-on-hike` or `--fail-on-shrinkflation` triggers, the CLI exits with status code `2` so scheduled CI checks or FinOps pipelines can alert automatically.
+
+### 3. Compare providers for a workload profile
+
+```bash
+pricing-diff-watch compare \
+  --workload workload.yaml \
+  snapshots/provider_a.json \
+  snapshots/provider_b.json
+```
+
+Sample output:
+
+```
+Workload Cost Comparison: rag-prod
+Billing Preference: monthly
+
+Rank | Provider  | Plan/SKU | Monthly    | Annual       | Vs Cheapest | Quota Status
+-----+-----------+----------+------------+--------------+-------------+-------------
+1    | ProviderA | A-Pro    | USD 234.00 | USD 2,808.00 | baseline    | OK
+2    | ProviderB | B-Pro    | USD 350.00 | USD 4,200.00 | +116.00     | OK
+```
+
+### 4. Calculate before-vs-after bill impact for a workload
+
+```bash
+pricing-diff-watch impact snapshots/v1.json snapshots/v2.json \
+  --workload workload.yaml \
+  --fail-on-increase
+```
+
+## Subcommand Reference
+
+| Subcommand | Purpose | Key Flags |
+| --- | --- | --- |
+| `extract <html_file>` | Extract pricing tables or cards from HTML into a snapshot | `--provider`, `--category`, `--normalize`, `--format json\|text`, `-o` |
+| `normalize <snapshot>` | Normalize JSON/YAML/HTML units and quotas into canonical bases | `--provider`, `--format json\|text`, `-o` |
+| `diff <before> <after>` | Detect price hikes, shrinkflation, renamed tiers, removed features | `--format text\|json\|markdown`, `--rename-threshold`, `--fail-on-hike`, `--fail-on-shrinkflation`, `--threshold`, `-o` |
+| `compare -w <workload> <snapshots...>` | Rank monthly and annual workload costs across providers | `-w/--workload`, `--category`, `--include-over-quota`, `--format text\|json\|markdown`, `-o` |
+| `impact <before> <after> -w <workload>` | Compute before-vs-after monthly and annual cost deltas | `-w/--workload`, `--rename-threshold`, `--fail-on-increase`, `--format text\|json\|markdown`, `-o` |
+
+### Exit Codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success (or no alert threshold exceeded) |
+| `1` | Input, parsing, or file I/O error |
+| `2` | Alert triggered (`--fail-on-hike`, `--fail-on-shrinkflation`, or `--fail-on-increase`) |
 
 ## Development
 
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Start with watch mode (tsx) |
-| `npm run build` | Compile TypeScript |
-| `npm start` | Run compiled output |
-| `npm test` | Run test suite |
-
----
+```bash
+ruff format --check src tests
+ruff check src tests
+pytest -q
+python -m pricing_diff_watch --help
+```
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
